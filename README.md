@@ -7,7 +7,7 @@
 [![Version 0.1.2](https://img.shields.io/badge/version-0.1.2-blue)](DESCRIPTION)
 [![R](https://img.shields.io/badge/language-R-276DC3?logo=r&logoColor=white)](https://www.r-project.org/)
 [![Shiny 1.7.0 or newer](https://img.shields.io/badge/Shiny-%E2%89%A5%201.7.0-1380AE)](https://shiny.posit.co/)
-[![MIT License](https://img.shields.io/badge/license-MIT-yellow)](LICENSE.md)
+[![MIT license](https://img.shields.io/badge/MIT%20license-yellow)](LICENSE.md)
 
 **Plan how many sites to sample and what to do when a site is inaccessible.**
 
@@ -85,7 +85,3 @@ c(initial = rf$initial_mse, revised = rf$final_mse)
 - [Malone et al. (2019), sample size and inaccessible sites in cLHS](https://doi.org/10.7717/peerj.6451).
 - [Wadoux et al. (2019), Random Forest sampling design for soil mapping](https://doi.org/10.1016/j.geoderma.2019.113913). The OptiLHS raster-target experiment is not a replication of their soil mapping analysis.
 
-## License
-
-MIT. The full terms are in [LICENSE.md](LICENSE.md) in the source repository.
-The R package declares `MIT + file LICENSE`.
