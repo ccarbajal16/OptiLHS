@@ -4,7 +4,7 @@
 
 <img src="optilhs-logo.png" alt="OptiLHS package logo" class="opti-logo" width="156">
 
-<p class="opti-kicker">SOIL SURVEY DESIGN · R PACKAGE</p>
+<p class="opti-kicker">SOIL SURVEY DESIGN · R PACKAGE · VERSION 0.1.2</p>
 
 <h2>Make the key sampling decisions before fieldwork</h2>
 
@@ -35,4 +35,24 @@ The same methods are available as R functions. The [worked example](articles/fie
 
 > A sample-size recommendation is conditional on your data and criterion. An accessible-looking candidate is not field clearance, and a raster-target experiment is not validation of a measured soil property.
 
-[MIT license](LICENSE.html) · [Source code and issues](https://github.com/ccarbajal16/OptiLHS)
+## Maintainer and version
+
+- **Maintainer:** Carlos Carbajal ([ccarbajal@educagis.com](mailto:ccarbajal@educagis.com))
+- **Documented version:** 0.1.2 · [Changelog](news/index.html)
+- **License:** [MIT](LICENSE.html) · [Source code and issues](https://github.com/ccarbajal16/OptiLHS)
+
+## How to cite OptiLHS
+
+Carbajal, C. (2026). *OptiLHS: Sample Size and Replacement Site Planning for Soil Surveys* (R package version 0.1.2). https://github.com/ccarbajal16/OptiLHS
+
+```bibtex
+@Manual{OptiLHS,
+  title  = {OptiLHS: Sample Size and Replacement Site Planning for Soil Surveys},
+  author = {Carlos Carbajal},
+  year   = {2026},
+  note   = {R package version 0.1.2},
+  url    = {https://github.com/ccarbajal16/OptiLHS}
+}
+```
+
+For the sampling methods, see the references in the [worked example](articles/field-planning.html).
