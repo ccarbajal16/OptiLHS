@@ -1,0 +1,97 @@
+---
+title: "Plan a soil survey before fieldwork"
+output: rmarkdown::html_vignette
+---
+
+This worked example uses a small **synthetic** grid with 100 cells. The aim is to show the decisions, not to recommend a real-world sample size or verify access on the ground.
+
+## 1. Prepare covariates
+
+Use aligned rasters. To search for replacements within a radius in metres, choose a projected coordinate reference system with metre units.
+
+```{r setup}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 7, fig.height = 4.7)
+```
+
+```{r covariates}
+library(OptiLHS)
+
+grid <- terra::rast(nrows = 10, ncols = 10, xmin = 450000, xmax = 450500,
+                    ymin = 8700000, ymax = 8700500, crs = "EPSG:32718")
+xy <- terra::xyFromCell(grid, seq_len(terra::ncell(grid)))
+elev <- terra::setValues(grid, 2500 + (xy[, 2] - 8700000) / 8)
+green <- terra::setValues(grid, sin(xy[, 1] / 120) + cos(xy[, 2] / 180))
+wetness <- terra::setValues(grid, 0.05 * terra::values(elev)[, 1] +
+                           terra::values(green)[, 1])
+r <- c(elev, green, wetness)
+names(r) <- c("elevation", "greenness", "wetness")
+
+```
+
+## 2. Compare candidate sample sizes
+
+Repeated cLHS draws estimate how much the sample's marginal covariate distributions differ from those of the whole grid. Lower KL divergence means closer marginal distributions. The selected size depends on the tested sizes, covariates and criterion; it is not a power calculation.
+
+```{r size}
+sizes <- optimize_sample_size(as.data.frame(r),
+  min_samples = 10, max_samples = 40, step_size = 10,
+  n_replicates = 3, n_bins = 8, seed = 13)
+sizes$summary_results
+sizes$optimal_sample_size   # NA if the criterion does not support a recommendation
+sizes$plot_kl
+```
+
+## 3. Replace an inaccessible planned site
+
+Here the accessibility mask is illustrative: only cells with value 1 are eligible. Candidate scores compare the original and replacement covariate values. A distance threshold is straight-line distance, not travel distance; check routes and permission before visiting.
+
+```{r replace}
+sites <- simple_clhs_sampling(r, n_samples = 20, seed = 13)
+missing <- data.frame(site_id = "S01", sites[1, c("x", "y")])
+access <- terra::setValues(grid, as.integer(xy[, 1] >= 450150))
+replacement <- process_inaccessible_sites(missing, r,
+  buffer_distance = 150, similarity_threshold = 0.75,
+  accessibility_mask = access, occupied_sites = sites[-1, ])
+replacement$diagnostics
+replacement$alternative_sites
+```
+
+```{r replacement-map, fig.alt="Synthetic grid with mask-eligible cells, the original inaccessible site, and its nearby replacement"}
+mask_grid <- as.data.frame(access, xy = TRUE)
+names(mask_grid)[3] <- "eligible"
+points <- rbind(data.frame(missing[, c("x", "y")], site = "Original (inaccessible)"),
+                data.frame(replacement$alternative_sites[, c("x", "y")],
+                           site = "Candidate replacement"))
+ggplot2::ggplot(mask_grid, ggplot2::aes(x, y)) +
+  ggplot2::geom_tile(ggplot2::aes(fill = factor(eligible)), colour = "white") +
+  ggplot2::geom_point(data = points, ggplot2::aes(colour = site, shape = site),
+                      size = 3.6) +
+  ggplot2::scale_fill_manual(values = c("0" = "#efeee7", "1" = "#bed5bd"),
+                             labels = c("Excluded", "Eligible"), name = "Mask") +
+  ggplot2::scale_colour_manual(values = c("Original (inaccessible)" = "#943c32",
+                                          "Candidate replacement" = "#254f39")) +
+  ggplot2::coord_equal() +
+  ggplot2::labs(x = "Easting (m)", y = "Northing (m)", colour = NULL, shape = NULL) +
+  ggplot2::theme_minimal() +
+  ggplot2::theme(legend.position = "bottom")
+```
+
+A site without a qualifying replacement remains in `replacement$diagnostics`. An existing site's cell and any cell assigned earlier are excluded from the next replacement search.
+
+## 4. Compare designs with Random Forest
+
+Choose a known, continuous raster layer as the response. The model only uses the other layers as predictors. Tuning and evaluation cells are disjoint, and the same evaluation cells are used for both designs. Evaluation error can increase; lower error here does not validate predictions of a field-measured soil variable.
+
+```{r model}
+rf <- rf_optimize_sampling(r, n_samples = 20, n_iterations = 5,
+  seed = 13, target_variable = "wetness")
+c(initial = rf$initial_mse, revised = rf$final_mse)
+
+```
+
+If you just want an initial design and replacements, you can leave this step out.
+
+## Next steps
+
+- [Function reference](../reference/index.html)
+- [Malone et al. (2019): sample size and inaccessible sites in cLHS](https://doi.org/10.7717/peerj.6451)

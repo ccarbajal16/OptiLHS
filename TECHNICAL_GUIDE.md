@@ -1,6 +1,6 @@
 # OptiLHS technical guide
 
-The [README](README.md) shows the same workflow available in Shiny and R.
+The [README](https://github.com/ccarbajal16/OptiLHS#optilhs) shows the same workflow available in Shiny and R.
 OptiLHS uses `clhs` to generate designs. The package contributes tools for
 comparing sample sizes and for evaluating replacements, and an additional
 Random Forest comparison for a known continuous raster target.
