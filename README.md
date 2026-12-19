@@ -1,4 +1,13 @@
+<div align="center">
+  <img src="inst/shiny-app/www/hex-Opti-LHS.png" alt="OptiLHS hex logo" width="180">
+</div>
+
 # OptiLHS
+
+[![Version 0.1.2](https://img.shields.io/badge/version-0.1.2-blue)](DESCRIPTION)
+[![R](https://img.shields.io/badge/language-R-276DC3?logo=r&logoColor=white)](https://www.r-project.org/)
+[![Shiny 1.7.0 or newer](https://img.shields.io/badge/Shiny-%E2%89%A5%201.7.0-1380AE)](https://shiny.posit.co/)
+[![MIT License](https://img.shields.io/badge/license-MIT-yellow)](LICENSE.md)
 
 **Plan how many sites to sample and what to do when a site is inaccessible.**
 
@@ -19,8 +28,7 @@ OptiLHS::launch_optilhs_app()
 ```
 
 If testing a candidate source folder, install that folder with
-`R CMD INSTALL path/to/OptiLHS` instead. This candidate has not been submitted
-to CRAN.
+`R CMD INSTALL path/to/OptiLHS` instead.
 
 ## Reproducible example
 
