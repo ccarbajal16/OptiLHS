@@ -49,39 +49,21 @@
 #' }
 launch_optilhs_app <- function(..., port = NULL, host = "127.0.0.1", launch.browser = TRUE) {
   
-  # Load required libraries
-  if (!requireNamespace("shiny", quietly = TRUE)) {
-    stop("Package 'shiny' is required but not installed.")
+  app_packages <- c("shinydashboard", "shinyWidgets", "DT", "plotly",
+                    "leaflet", "dplyr", "zip")
+  available <- vapply(app_packages, requireNamespace, logical(1), quietly = TRUE)
+  if (!all(available)) {
+    stop("Install the optional Shiny dependencies first: ",
+         paste(app_packages[!available], collapse = ", "), call. = FALSE)
   }
-  if (!requireNamespace("shinydashboard", quietly = TRUE)) {
-    stop("Package 'shinydashboard' is required but not installed.")
-  }
-  
+
   # Get the app directory
   app_dir <- system.file("shiny-app", package = "OptiLHS")
   
-  # If package is not installed, try to find the app in development mode
-  if (app_dir == "") {
-    # Try to find the app directory in the current package structure
-    possible_paths <- c(
-      file.path(getwd(), "inst", "shiny-app"),
-      file.path(dirname(getwd()), "inst", "shiny-app"),
-      file.path("..", "inst", "shiny-app"),
-      file.path("inst", "shiny-app")
-    )
-    
-    for (path in possible_paths) {
-      if (dir.exists(path) && file.exists(file.path(path, "app.R"))) {
-        app_dir <- path
-        break
-      }
-    }
-    
-    if (app_dir == "") {
-      stop("Could not find Shiny app directory. Please ensure you are in the package directory or install the package.")
-    }
+  if (!nzchar(app_dir)) {
+    stop("Install OptiLHS before launching its Shiny application.", call. = FALSE)
   }
-  
+
   # Run the app
   shiny::runApp(
     appDir = app_dir,

@@ -1,43 +1,3 @@
-# UI for cLHS Sampling Optimization Shiny App
-
-# Load required libraries
-library(shiny)
-library(shinydashboard)
-library(shinyWidgets)
-library(DT)
-library(plotly)
-library(leaflet)
-library(terra)
-library(sf)
-library(dplyr)
-library(ggplot2)
-library(clhs)
-library(randomForest)
-library(cluster)
-library(minpack.lm)
-library(gridExtra)
-
-# Get the directory where this ui.R file is located
-if (exists("app_dir") && !is.null(app_dir)) {
-  # Use provided app_dir if available
-  source_dir <- app_dir
-} else {
-  # Try to determine the directory of this script
-  source_dir <- tryCatch({
-    # Try different methods to get script location
-    if (exists("rstudioapi") && requireNamespace("rstudioapi", quietly = TRUE)) {
-      dirname(rstudioapi::getSourceEditorContext()$path)
-    } else {
-      getwd()
-    }
-  }, error = function(e) getwd())
-}
-
-# Source optimization functions with correct paths
-source(file.path(source_dir, "optimization_functions.R"))
-source(file.path(source_dir, "rf_optimization.R")) 
-source(file.path(source_dir, "alternative_sites.R"))
-
 # Define UI
 ui <- dashboardPage(
   dashboardHeader(
@@ -52,7 +12,7 @@ ui <- dashboardPage(
       "OptiLHS"
     )
   ),
-  
+
   dashboardSidebar(
     sidebarMenu(
       menuItem("Data Upload", tabName = "upload", icon = icon("upload")),
@@ -63,7 +23,7 @@ ui <- dashboardPage(
       menuItem("Documentation", tabName = "documentation", icon = icon("book"))
     )
   ),
-  
+
   dashboardBody(
     tags$head(
       # Viewport meta tag for mobile responsiveness
@@ -138,22 +98,22 @@ ui <- dashboardPage(
         }
       "))
     ),
-    
+
     tabItems(
       # Data Upload Tab
       tabItem(tabName = "upload",
         fluidRow(
           box(
-            title = "Upload Environmental Raster Files", 
-            status = "primary", 
+            title = "Upload Environmental Raster Files",
+            status = "primary",
             solidHeader = TRUE,
             width = 12,
-            
-            fileInput("raster_files", 
+
+            fileInput("raster_files",
                      "Choose Raster Files (.tif)",
                      multiple = TRUE,
                      accept = c(".tif", ".tiff")),
-            
+
             conditionalPanel(
               condition = "output.files_uploaded",
               h4("Uploaded Rasters:"),
@@ -161,13 +121,13 @@ ui <- dashboardPage(
               br(),
               plotOutput("raster_preview", height = "400px"),
               br(),
-              downloadButton("download_raster_plot", "Download Preview (300 DPI)", 
+              downloadButton("download_raster_plot", "Download Preview (300 DPI)",
                            class = "btn-primary")
             )
           )
         )
       ),
-      
+
       # Module 1: Sample Size Optimization
       tabItem(tabName = "module1",
         fluidRow(
@@ -176,7 +136,7 @@ ui <- dashboardPage(
             status = "primary",
             solidHeader = TRUE,
             width = 4,
-            
+
             conditionalPanel(
               condition = "!output.files_uploaded",
               div(style = "text-align: center; padding: 20px;",
@@ -184,39 +144,40 @@ ui <- dashboardPage(
                   icon("exclamation-triangle", style = "font-size: 48px; color: #dd4b39;")
               )
             ),
-            
+
             conditionalPanel(
               condition = "output.files_uploaded",
               numericInput("min_samples", "Minimum Samples:", value = 10, min = 5, max = 100),
               numericInput("max_samples", "Maximum Samples:", value = 500, min = 50, max = 1000),
               numericInput("step_size", "Step Size:", value = 10, min = 5, max = 50),
               numericInput("n_replicates", "Number of Replicates:", value = 10, min = 5, max = 20),
-              sliderInput("prob_threshold", "Probability Threshold:", 
+              numericInput("kl_seed", "Random seed:", value = 123, min = 0),
+              sliderInput("prob_threshold", "Relative KL Reduction Target:",
                          min = 0.85, max = 0.99, value = 0.95, step = 0.01),
               br(),
-              actionButton("run_module1", "Run Optimization", 
+              actionButton("run_module1", "Run Optimization",
                           class = "btn-success btn-block", icon = icon("play")),
               br(),
               conditionalPanel(
                 condition = "input.run_module1 > 0",
-                div(id = "progress_module1", 
+                div(id = "progress_module1",
                     h4("Processing..."),
                     progressBar("pb_module1", value = 0, display_pct = TRUE)
                 )
               )
             )
           ),
-          
+
           box(
             title = "Results",
             status = "success",
             solidHeader = TRUE,
             width = 8,
-            
+
             conditionalPanel(
               condition = "output.module1_complete",
               tabsetPanel(
-                tabPanel("Optimal Sample Size",
+                tabPanel("Recommended Sample Size",
                   br(),
                   valueBoxOutput("optimal_samples", width = 12),
                   br(),
@@ -226,14 +187,14 @@ ui <- dashboardPage(
                   br(),
                   plotlyOutput("kl_plot", height = "500px"),
                   br(),
-                  downloadButton("download_kl_plot", "Download Plot (300 DPI)", 
+                  downloadButton("download_kl_plot", "Download Plot (300 DPI)",
                                class = "btn-primary")
                 ),
-                tabPanel("CDF Plot",
+                tabPanel("Relative KL Reduction",
                   br(),
                   plotlyOutput("cdf_plot", height = "500px"),
                   br(),
-                  downloadButton("download_cdf_plot", "Download Plot (300 DPI)", 
+                  downloadButton("download_cdf_plot", "Download Plot (300 DPI)",
                                class = "btn-primary")
                 )
               )
@@ -241,7 +202,7 @@ ui <- dashboardPage(
           )
         )
       ),
-      
+
       # Module 2: RF Optimization
       tabItem(tabName = "module2",
         fluidRow(
@@ -250,26 +211,19 @@ ui <- dashboardPage(
             status = "primary",
             solidHeader = TRUE,
             width = 4,
-            
+
             conditionalPanel(
-              condition = "!output.module1_complete",
-              div(style = "text-align: center; padding: 20px;",
-                  h4("Complete Module 1 first", style = "color: #dd4b39;"),
-                  icon("exclamation-triangle", style = "font-size: 48px; color: #dd4b39;")
-              )
-            ),
-            
-            conditionalPanel(
-              condition = "output.module1_complete",
-              h4("Use Optimal Sample Size:"),
+              condition = "output.files_uploaded",
               textOutput("optimal_size_display"),
+              numericInput("rf_samples", "Sample size:", value = 20, min = 6),
+              selectInput("rf_target", "Known raster layer to predict:", choices = NULL),
+              helpText("Exploratory raster comparison; not validation of a measured soil property."),
+              numericInput("rf_iterations", "RF Iterations:",
+                           value = 50, min = 0, max = 2000),
+              numericInput("rf_seed", "Random Seed:",
+                           value = 123, min = 0, max = 9999),
               br(),
-              numericInput("rf_iterations", "RF Iterations:", 
-                          value = 500, min = 100, max = 2000),
-              numericInput("rf_seed", "Random Seed:", 
-                          value = 123, min = 1, max = 9999),
-              br(),
-              actionButton("run_module2", "Run RF Optimization", 
+              actionButton("run_module2", "Run RF Optimization",
                           class = "btn-success btn-block", icon = icon("tree")),
               br(),
               conditionalPanel(
@@ -281,13 +235,13 @@ ui <- dashboardPage(
               )
             )
           ),
-          
+
           box(
             title = "Results",
-            status = "success", 
+            status = "success",
             solidHeader = TRUE,
             width = 8,
-            
+
             conditionalPanel(
               condition = "output.module2_complete",
               tabsetPanel(
@@ -342,14 +296,14 @@ ui <- dashboardPage(
                                    class = "btn-primary")
                   ),
                   br(),
-                  downloadButton("download_locations_plot", "Download Plot (300 DPI)", 
+                  downloadButton("download_locations_plot", "Download Plot (300 DPI)",
                                class = "btn-primary")
                 ),
                 tabPanel("Sample Data",
                   br(),
                   DT::dataTableOutput("sample_locations_table"),
                   br(),
-                  downloadButton("download_samples_csv", "Download Sample Locations (CSV)", 
+                  downloadButton("download_samples_csv", "Download Sample Locations (CSV)",
                                class = "btn-primary")
                 )
               )
@@ -357,7 +311,7 @@ ui <- dashboardPage(
           )
         )
       ),
-      
+
       # Module 3: Alternative Sites
       tabItem(tabName = "module3",
         fluidRow(
@@ -366,7 +320,7 @@ ui <- dashboardPage(
             status = "primary",
             solidHeader = TRUE,
             width = 4,
-            
+
             conditionalPanel(
               condition = "!output.module2_complete && !output.files_uploaded",
               div(style = "text-align: center; padding: 20px;",
@@ -374,16 +328,16 @@ ui <- dashboardPage(
                   icon("exclamation-triangle", style = "font-size: 48px; color: #dd4b39;")
               )
             ),
-            
+
             conditionalPanel(
               condition = "output.files_uploaded",
               h4("Upload Inaccessible Sites:"),
-              
-              fileInput("inaccessible_csv", 
+
+              fileInput("inaccessible_csv",
                        "Choose CSV File:",
                        accept = c(".csv")),
               helpText("CSV file should contain columns: x, y (coordinates of inaccessible sites)"),
-              
+
               conditionalPanel(
                 condition = "output.csv_uploaded",
                 h5("Uploaded Inaccessible Sites:"),
@@ -391,21 +345,25 @@ ui <- dashboardPage(
               ),
               br(),
               h4("Parameters:"),
-              sliderInput("buffer_distance", "Buffer Distance (m):", 
+              helpText("The covariate rasters and CSV coordinates must use the same projected CRS in metres."),
+              fileInput("access_mask", "Optional accessibility mask (aligned GeoTIFF; 1 = eligible):",
+                        accept = c(".tif", ".tiff")),
+              helpText("Without a mask, results are environmental candidates only. Confirm access in the field."),
+
+              sliderInput("buffer_distance", "Buffer Distance (m):",
                          min = 100, max = 500, value = 250, step = 50),
-              sliderInput("similarity_threshold", "Similarity Threshold:", 
+              sliderInput("similarity_threshold", "Similarity Threshold:",
                          min = 0.70, max = 0.95, value = 0.90, step = 0.05),
               selectInput("distance_method", "Distance Method:",
-                         choices = list("Mahalanobis" = "mahalanobis",
-                                       "Gower" = "gower"),
-                         selected = "mahalanobis"),
+                         choices = c("Gower" = "gower", "Mahalanobis" = "mahalanobis"),
+                         selected = "gower"),
               selectInput("selection_method", "Selection Method:",
                          choices = list("Best Similarity" = "best",
-                                       "Nearest to Original" = "nearest", 
+                                       "Nearest to Original" = "nearest",
                                        "Random" = "random"),
                          selected = "best"),
               br(),
-              actionButton("run_module3", "Find Alternatives", 
+              actionButton("run_module3", "Find Alternatives",
                           class = "btn-success btn-block", icon = icon("search")),
               br(),
               conditionalPanel(
@@ -417,13 +375,13 @@ ui <- dashboardPage(
               )
             )
           ),
-          
+
           box(
             title = "Results",
             status = "success",
-            solidHeader = TRUE, 
+            solidHeader = TRUE,
             width = 8,
-            
+
             conditionalPanel(
               condition = "output.module3_complete",
               tabsetPanel(
@@ -459,11 +417,11 @@ ui <- dashboardPage(
                     )
                   )
                 ),
-                tabPanel("Final Design",
+                tabPanel("Replacement Review",
                   br(),
                   DT::dataTableOutput("final_design_table"),
                   br(),
-                  downloadButton("download_final_design", "Download Final Design (CSV)", 
+                  downloadButton("download_final_design", "Download Replacement Review (CSV)",
                                class = "btn-primary")
                 )
               )
@@ -471,7 +429,7 @@ ui <- dashboardPage(
           )
         )
       ),
-      
+
       # Results Summary
       tabItem(tabName = "summary",
         fluidRow(
@@ -480,7 +438,7 @@ ui <- dashboardPage(
             status = "primary",
             solidHeader = TRUE,
             width = 12,
-            
+
             conditionalPanel(
               condition = "output.module3_complete",
               h3("Complete Workflow Results"),
@@ -490,7 +448,7 @@ ui <- dashboardPage(
                   valueBoxOutput("summary_optimal_size", width = NULL)
                 ),
                 column(4,
-                  valueBoxOutput("summary_rf_improvement", width = NULL)  
+                  valueBoxOutput("summary_rf_improvement", width = NULL)
                 ),
                 column(4,
                   valueBoxOutput("summary_alternatives_found", width = NULL)
@@ -498,24 +456,24 @@ ui <- dashboardPage(
               ),
               br(),
               tabsetPanel(
-                tabPanel("Final Sampling Design",
+                tabPanel("Replacement Review",
                   br(),
                   plotOutput("final_summary_plot", height = "600px"),
                   br(),
-                  downloadButton("download_summary_plot", "Download Summary Plot (300 DPI)", 
+                  downloadButton("download_summary_plot", "Download Summary Plot (300 DPI)",
                                class = "btn-primary")
                 ),
                 tabPanel("Export All Results",
                   br(),
                   h4("Download Complete Results Package:"),
                   br(),
-                  downloadButton("download_all_results", "Download All Results (ZIP)", 
+                  downloadButton("download_all_results", "Download All Results (ZIP)",
                                class = "btn-success btn-lg",
                                icon = icon("download"))
                 )
               )
             ),
-            
+
             conditionalPanel(
               condition = "!output.module3_complete",
               div(style = "text-align: center; padding: 40px;",
@@ -526,7 +484,7 @@ ui <- dashboardPage(
           )
         )
       ),
-      
+
       # Documentation
       tabItem(tabName = "documentation",
         fluidRow(
@@ -535,38 +493,38 @@ ui <- dashboardPage(
             status = "info",
             solidHeader = TRUE,
             width = 12,
-            
+
             h3("Main References"),
             br(),
-            
+
             h4("1. Wadoux, Alexandre M.J-C.; Brus, Dick J.; Heuvelink, Gerard B.M. (2019)"),
             p("Sampling design optimization for soil mapping with random forest."),
             p(strong("Journal:"), "Geoderma, 355, 113913."),
-            p(strong("DOI:"), tags$a(href = "https://doi.org/10.1016/j.geoderma.2019.113913", 
+            p(strong("DOI:"), tags$a(href = "https://doi.org/10.1016/j.geoderma.2019.113913",
                                     "https://doi.org/10.1016/j.geoderma.2019.113913", target = "_blank")),
             p("This paper provides foundational methods for digital soil mapping using R, including sampling optimization techniques that form the basis of the cLHS approach implemented in this application."),
             br(),
 
             h4("2. Malone BP, Minansy B, Brungard C. (2019)"),
             p("Some methods to improve the utility of conditioned Latin hypercube sampling."),
-            p(strong("Journal:"), "PeerJ, 3, e6451."),
-            p(strong("DOI:"), tags$a(href = "https://doi.org/10.7717/peerj.6451", 
+            p(strong("Journal:"), "PeerJ, 7, e6451."),
+            p(strong("DOI:"), tags$a(href = "https://doi.org/10.7717/peerj.6451",
                                     "https://doi.org/10.7717/peerj.6451", target = "_blank")),
             p("This study addresses solutions to problems that field scientists face when using cLHS. These problems include optimizing the sample size, re-locating sites when an original site is deemed inaccessible."),
-            
+
             h4("Application Overview"),
             p("This Shiny application implements a three-module workflow for optimizing soil sampling designs using conditioned Latin Hypercube Sampling (cLHS) and Random Forest optimization:"),
             tags$ul(
-              tags$li(strong("Module 1:"), " Determines optimal sample size using KL divergence analysis"),
-              tags$li(strong("Module 2:"), " Refines sampling locations using Random Forest optimization"),
-              tags$li(strong("Module 3:"), " Finds alternative sites for inaccessible locations")
+              tags$li(strong("Module 1:"), " Compares sample sizes by their environmental representativeness (KL divergence)"),
+              tags$li(strong("Module 2:"), " Explores Random Forest prediction of a specified raster layer"),
+              tags$li(strong("Module 3:"), " Shortlists candidate replacements by distance, environmental similarity, and an optional accessibility mask")
             ),
             br(),
-            
+
             h4("Technical Implementation"),
             p("The application uses R packages including: terra, sf, clhs, randomForest, ggplot2, plotly, leaflet, and shinydashboard for spatial data processing, optimization, visualization, and interactive web interface."),
             br(),
-            
+
             h4("Contact Information"),
             p("For questions or feedback about this application, please refer to the original research papers or contact the development team.")
           )
