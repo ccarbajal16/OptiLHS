@@ -1,0 +1,85 @@
+# OptiLHS
+
+![OptiLHS package logo](optilhs-logo.png)
+
+SOIL SURVEY DESIGN · R PACKAGE
+
+## Make the key sampling decisions before fieldwork
+
+Compare sample sizes, find environmentally similar alternatives when a
+planned site is inaccessible, and explore a Random Forest design for a
+known raster target.
+
+[Try the quick start](articles/field-planning.md) [Explore the
+functions](reference/index.md)
+
+## What you can do
+
+| Decision | What OptiLHS gives you |
+|:---|:---|
+| **How many sites should I sample?** | Compare how well different sample sizes represent the environmental covariates, using repeated cLHS draws and marginal KL divergence. |
+| **What if a site is inaccessible?** | Find nearby, environmentally similar cells. Apply an accessibility mask when you have one, and confirm access in the field. |
+| **Can Random Forest help compare designs?** | Test a known raster response and compare the original and revised designs on the same held-out cells. |
+
+## Install and launch in R
+
+\
+`# install.packages("remotes")`\
+`remotes``::``install_github``(``"ccarbajal16/OptiLHS"``, dependencies ``=`` ``TRUE``)`\
+`OptiLHS``::`[`launch_optilhs_app`](reference/launch_optilhs_app.md)`(``)`
+
+The same methods are available as R functions. The [worked
+example](articles/field-planning.md) walks through a synthetic grid from
+sample-size comparison to replacement and evaluation.
+
+> A sample-size recommendation is conditional on your data and
+> criterion. An accessible-looking candidate is not field clearance, and
+> a raster-target experiment is not validation of a measured soil
+> property.
+
+[MIT license](LICENSE.md) · [Source code and
+issues](https://github.com/ccarbajal16/OptiLHS)
+
+# Package index
+
+## Plan the survey
+
+Compare sample sizes and generate an initial conditioned Latin hypercube
+design.
+
+- [`optimize_sample_size()`](optimize_sample_size.md) : Compare Sample
+  Sizes Using Marginal KL Divergence
+- [`simple_clhs_sampling()`](simple_clhs_sampling.md) : Simple cLHS
+  sampling
+
+## Handle inaccessible sites
+
+Screen replacement candidates using distance, covariates, and optional
+access information.
+
+- [`process_inaccessible_sites()`](process_inaccessible_sites.md) : Find
+  Candidate Replacements for Inaccessible Sampling Sites
+
+## Compare designs with Random Forest
+
+Evaluate a known raster target, not a soil property measured in the
+field.
+
+- [`rf_optimize_sampling()`](rf_optimize_sampling.md) : Compare cLHS and
+  Random Forest Designs for a Raster Target
+
+## Open the interface
+
+- [`launch_optilhs_app()`](launch_optilhs_app.md) : Launch OptiLHS
+  Optimization Shiny App
+
+## Internal functions
+
+- [`calculate_kl_divergence()`](calculate_kl_divergence.md) : Calculate
+  Marginal Histogram KL Divergence
+
+# Articles
+
+### Examples
+
+- [Plan a soil survey before fieldwork](field-planning.md):
