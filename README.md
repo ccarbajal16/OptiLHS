@@ -11,6 +11,8 @@
 
 **Plan how many sites to sample and what to do when a site is inaccessible.**
 
+[Documentation](https://ccarbajal16.github.io/OptiLHS/) · [Quick start](https://ccarbajal16.github.io/OptiLHS/articles/field-planning.html) · [Function reference](https://ccarbajal16.github.io/OptiLHS/reference/index.html)
+
 OptiLHS builds on the `clhs` R package. Its focus is on the decisions around
 a conditioned Latin hypercube sample, not on reimplementing cLHS itself.
 
@@ -20,15 +22,35 @@ a conditioned Latin hypercube sample, not on reimplementing cLHS itself.
 | What if I cannot reach a planned site? | Shortlists nearby cells with similar covariates, optionally limited by a supplied accessibility mask. |
 | Can a Random Forest help compare designs? | Compares the initial cLHS design and a revised design for one explicitly selected, known raster layer. |
 
-## Install and launch
+## Install from GitHub
+
+### Recommended: pak
+
+In R, run:
 
 ```r
-remotes::install_github("ccarbajal16/OptiLHS", dependencies = TRUE)
+# Install pak once, if needed:
+install.packages("pak")
+pak::pkg_install("ccarbajal16/OptiLHS", dependencies = TRUE)
+```
+
+The `dependencies = TRUE` option also installs the optional packages
+used by the Shiny interface. Once installed, open the app with:
+
+```r
 OptiLHS::launch_optilhs_app()
 ```
 
-If testing a candidate source folder, install that folder with
-`R CMD INSTALL path/to/OptiLHS` instead.
+<details>
+<summary>Alternative: remotes</summary>
+
+```r
+# Install remotes once, if needed:
+install.packages("remotes")
+remotes::install_github("ccarbajal16/OptiLHS", dependencies = TRUE)
+```
+
+</details>
 
 ## Reproducible example
 
