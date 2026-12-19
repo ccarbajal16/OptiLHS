@@ -1,183 +1,116 @@
-# Random Forest Optimization Functions
-# ============================================================================
+# Select complete raster cells with cLHS and optionally improve prediction of
+# one user-selected raster covariate using a Random Forest.
+.opti_covariates <- function(covariates) {
+  if (!inherits(covariates, "SpatRaster") || !terra::hasValues(covariates))
+    stop("covariates must be a SpatRaster with values.", call. = FALSE)
+  if (anyDuplicated(names(covariates)) || any(names(covariates) %in% c("x", "y")))
+    stop("Give raster layers unique names other than x and y.", call. = FALSE)
+  dat <- as.data.frame(covariates, xy = TRUE, na.rm = TRUE)
+  dat <- dat[Reduce(`&`, lapply(dat, function(z) {
+    if (is.numeric(z)) is.finite(z) else !is.na(z)
+  })), , drop = FALSE]
+  if (!nrow(dat)) stop("No complete raster cells are available.", call. = FALSE)
+  dat
+}
 
-#' Simple cLHS sampling
-#'
-#' @param covariates SpatRaster object containing environmental covariates
-#' @param n_samples Number of samples to generate
-#' @param seed Random seed for reproducibility (default: NULL)
-#'
-#' @return Data frame with sample locations and covariate values
-#' @export
+.opti_predictors <- function(dat) {
+  for (nm in names(dat)) if (is.character(dat[[nm]])) dat[[nm]] <- factor(dat[[nm]])
+  dat
+}
+
+.opti_clhs_indices <- function(dat, n) {
+  if (n == nrow(dat)) return(seq_len(n))
+  dat <- .opti_predictors(dat)
+  keep <- vapply(dat, function(z) length(unique(z)) > 1L, logical(1))
+  if (!any(keep)) stop("At least one varying covariate is required for cLHS.", call. = FALSE)
+  clhs::clhs(dat[, keep, drop = FALSE], size = n, simple = TRUE, progress = FALSE)
+}
+
+.opti_optional_seed <- function(seed, fun) {
+  if (is.null(seed)) return(fun())
+  .opti_scalar(seed, "seed", 0, .Machine$integer.max, integer = TRUE)
+  withr::with_seed(seed, fun())
+}
+
 simple_clhs_sampling <- function(covariates, n_samples, seed = NULL) {
-  cat("Starting cLHS sampling...\n")
-  
-  # Set seed for cLHS reproducibility
-  if (!is.null(seed)) {
-    set.seed(seed)
-    cat("cLHS seed set to", seed, "\n")
-  }
-  
-  # Convert to data.frame
-  cov_df <- as.data.frame(covariates, xy = TRUE, na.rm = TRUE)
-  cov_df <- na.omit(cov_df)
-  
-  # Prepare data for clhs (exclude x, y columns)
-  clhs_data <- cov_df[, -c(1, 2), drop = FALSE]
-  
-  # Clean and ensure numeric data
-  names(clhs_data) <- make.names(names(clhs_data))
-  clhs_data <- as.data.frame(lapply(clhs_data, function(x) as.numeric(as.character(x))))
-  
-  # Remove constant variables
-  valid_cols <- sapply(clhs_data, function(x) {
-    if (all(is.na(x))) return(FALSE)
-    var_val <- var(x, na.rm = TRUE)
-    return(!is.na(var_val) && var_val > 1e-10)
-  })
-  
-  clhs_data <- clhs_data[, valid_cols, drop = FALSE]
-  
-  cat("Using", ncol(clhs_data), "covariates for cLHS\n")
-  
-  # Perform cLHS
-  sample_indices <- clhs::clhs(clhs_data, size = n_samples, progress = FALSE)
-  
-  return(cov_df[sample_indices, ])
+  dat <- .opti_covariates(covariates)
+  .opti_scalar(n_samples, "n_samples", 1, nrow(dat), integer = TRUE)
+  idx <- .opti_optional_seed(seed, function() .opti_clhs_indices(dat[-c(1L, 2L)], n_samples))
+  dat[idx, , drop = FALSE]
 }
 
-#' Calculate Random Forest MSE for sampling design evaluation
-#'
-#' @param sample_points Data frame containing sample points with coordinates and covariates
-#' @param full_data Data frame containing full population data
-#' @param n_folds Number of cross-validation folds (default: 5)
-#'
-#' @return Numeric value representing mean squared error
-#' @keywords internal
-calculate_rf_mse <- function(sample_points, full_data, n_folds = 5) {
-  # Prepare data (exclude coordinates for RF)
-  sample_data <- sample_points[, -c(1,2)]  # Remove x, y coordinates
-  
-  # Use the third environmental variable as target (or first if not enough)
-  if (ncol(sample_data) >= 3) {
-    target_var <- names(sample_data)[3]
-    predictors <- names(sample_data)[-3]
-  } else {
-    target_var <- names(sample_data)[1]
-    predictors <- names(sample_data)[-1]
-  }
-  
-  # Cross-validation to estimate MSE
-  n_samples <- nrow(sample_data)
-  fold_size <- ceiling(n_samples / n_folds)
-  mse_values <- numeric(n_folds)
-  
-  for (i in 1:n_folds) {
-    test_indices <- ((i-1) * fold_size + 1):min(i * fold_size, n_samples)
-    train_data <- sample_data[-test_indices, ]
-    test_data <- sample_data[test_indices, ]
-    
-    if (nrow(test_data) == 0) next
-    
-    # Train Random Forest
-    rf_model <- randomForest::randomForest(
-      as.formula(paste(target_var, "~", paste(predictors, collapse = "+"))),
-      data = train_data, ntree = 100
-    )
-    
-    # Predict and calculate MSE
-    predictions <- predict(rf_model, test_data)
-    mse_values[i] <- mean((test_data[[target_var]] - predictions)^2, na.rm = TRUE)
-  }
-  
-  return(mean(mse_values, na.rm = TRUE))
-}
-
-#' Random Forest optimization with simulated annealing
-#'
-#' @param covariates SpatRaster object containing environmental covariates
-#' @param n_samples Number of samples to optimize
-#' @param n_iterations Number of optimization iterations (default: 500)
-#' @param seed Random seed for reproducibility (default: NULL)
-#'
-#' @return List containing optimization results and sample locations
-#' @export
-rf_optimize_sampling <- function(covariates, n_samples, n_iterations = 500, seed = NULL) {
-  cat("Starting RF optimization...\n")
-  
-  # Set seed for RF optimization reproducibility
-  if (!is.null(seed)) {
-    set.seed(seed + 1)  # Slightly different seed for RF
-    cat("RF optimization seed set to", seed + 1, "\n")
-  }
-  
-  # Convert to data.frame
-  cov_df <- as.data.frame(covariates, xy = TRUE, na.rm = TRUE)
-  cov_df <- na.omit(cov_df)
-  
-  # Start with cLHS design
-  initial_samples <- simple_clhs_sampling(covariates, n_samples, seed = seed)
-  current_sample <- initial_samples
-  best_sample <- current_sample
-  
-  # Calculate initial MSE
-  current_mse <- calculate_rf_mse(current_sample, cov_df)
-  best_mse <- current_mse
-  initial_mse <- current_mse
-  
-  # Simulated annealing parameters
-  temperature <- 1000
-  cooling_rate <- 0.95
-  
-  cat("Initial MSE:", round(current_mse, 4), "\n")
-  
-  for (i in 1:n_iterations) {
-    # Generate candidate by swapping a random point
-    candidate_sample <- current_sample
-    replace_idx <- sample(nrow(candidate_sample), 1)
-    
-    # Select random replacement
-    remaining_points <- setdiff(seq_len(nrow(cov_df)), 
-                               match(paste(candidate_sample$x, candidate_sample$y), 
-                                     paste(cov_df$x, cov_df$y)))
-    new_point_idx <- sample(remaining_points, 1)
-    candidate_sample[replace_idx, ] <- cov_df[new_point_idx, ]
-    
-    # Calculate MSE for candidate
-    candidate_mse <- calculate_rf_mse(candidate_sample, cov_df)
-    
-    # Accept or reject candidate
-    delta <- candidate_mse - current_mse
-    
-    if (delta < 0 || runif(1) < exp(-delta / temperature)) {
-      current_sample <- candidate_sample
-      current_mse <- candidate_mse
-      
-      if (current_mse < best_mse) {
-        best_sample <- current_sample
-        best_mse <- current_mse
-        cat("Iteration", i, "- New best MSE:", round(best_mse, 4), "\n")
+rf_optimize_sampling <- function(covariates, n_samples, n_iterations = 100L,
+                                 seed = NULL, target_variable = NULL,
+                                 n_holdout = NULL, ntree = 100L) {
+  dat <- .opti_covariates(covariates)
+  features <- dat[-c(1L, 2L)]
+  if (!is.character(target_variable) || length(target_variable) != 1L ||
+      is.na(target_variable) || !target_variable %in% names(features))
+    stop("Choose a continuous raster layer as target_variable.", call. = FALSE)
+  y <- features[[target_variable]]
+  if (!is.numeric(y) || length(unique(y)) < 6L)
+    stop("The target raster must have at least six distinct numeric values.", call. = FALSE)
+  x <- .opti_predictors(features[setdiff(names(features), target_variable)])
+  x <- x[vapply(x, function(z) length(unique(z)) > 1L, logical(1))]
+  if (!length(x)) stop("At least one varying predictor layer is required.", call. = FALSE)
+  if (any(vapply(x, function(z) is.factor(z) && nlevels(z) > 53L, logical(1))))
+    stop("Random Forest supports at most 53 categories per predictor.", call. = FALSE)
+  .opti_scalar(n_samples, "n_samples", 6, nrow(dat) - 5L, integer = TRUE)
+  .opti_scalar(n_iterations, "n_iterations", 0, 10000, integer = TRUE)
+  .opti_scalar(ntree, "ntree", 1, 2000, integer = TRUE)
+  if (is.null(n_holdout)) n_holdout <- min(200L, floor((nrow(dat) - n_samples - 1L) / 2),
+                                           max(2L, floor(0.15 * nrow(dat))))
+  .opti_scalar(n_holdout, "n_holdout", 2, floor((nrow(dat) - n_samples - 1L) / 2),
+               integer = TRUE)
+  .opti_optional_seed(seed, function() {
+    holdout <- sample.int(nrow(dat), 2L * n_holdout)
+    tune <- holdout[seq_len(n_holdout)]
+    audit <- holdout[-seq_len(n_holdout)]
+    pool <- setdiff(seq_len(nrow(dat)), holdout)
+    initial <- pool[.opti_clhs_indices(x[pool, , drop = FALSE], n_samples)]
+    # Use a fixed model seed across candidate comparisons. The final evaluation
+    # cells are not used in the search.
+    model_seed <- sample.int(.Machine$integer.max, 1L)
+    score <- function(train, eval) {
+      if (length(unique(y[train])) < 6L) return(Inf)
+      model <- withr::with_seed(model_seed, randomForest::randomForest(
+        x = x[train, , drop = FALSE], y = y[train], ntree = ntree))
+      pred <- stats::predict(model, x[eval, , drop = FALSE])
+      mean((y[eval] - pred)^2)
+    }
+    initial_loss <- score(initial, tune)
+    if (!is.finite(initial_loss))
+      stop("The initial cLHS sample has too few distinct target values. Try a larger sample.",
+           call. = FALSE)
+    current <- best <- initial
+    current_loss <- best_loss <- initial_loss
+    scale <- max(initial_loss, .Machine$double.eps)
+    for (i in seq_len(n_iterations)) {
+      candidate <- current
+      remaining <- setdiff(pool, current)
+      candidate[sample.int(n_samples, 1L)] <- remaining[sample.int(length(remaining), 1L)]
+      candidate_loss <- score(candidate, tune)
+      difference <- candidate_loss - current_loss
+      temperature <- scale * 0.95^(i - 1L)
+      if (is.finite(candidate_loss) && (difference <= 0 ||
+          (temperature > 0 && stats::runif(1L) < exp(-difference / temperature)))) {
+        current <- candidate
+        current_loss <- candidate_loss
+        if (candidate_loss < best_loss) {
+          best <- candidate
+          best_loss <- candidate_loss
+        }
       }
     }
-    
-    # Cool down
-    temperature <- temperature * cooling_rate
-    
-    # Progress update
-    if (i %% 100 == 0) {
-      cat("Iteration", i, "- Current MSE:", round(current_mse, 4), 
-          "- Best MSE:", round(best_mse, 4), "\n")
-    }
-  }
-  
-  improvement <- ((initial_mse - best_mse) / initial_mse) * 100
-  cat("Optimization completed. Improvement:", round(improvement, 2), "%\n")
-  
-  return(list(
-    optimized_samples = best_sample,
-    initial_samples = initial_samples,
-    initial_mse = initial_mse,
-    final_mse = best_mse,
-    improvement = improvement
-  ))
+    initial_mse <- score(initial, audit)
+    final_mse <- score(best, audit)
+    list(initial_samples = dat[initial, , drop = FALSE],
+         optimized_samples = dat[best, , drop = FALSE],
+         initial_mse = initial_mse, final_mse = final_mse,
+         improvement = if (initial_mse > 0) 100 * (1 - final_mse / initial_mse) else NA_real_,
+         target_variable = target_variable, n_holdout = n_holdout,
+         tuning_mse = c(initial = initial_loss, optimized = best_loss),
+         tuning_sites = dat[tune, c("x", "y"), drop = FALSE],
+         evaluation_sites = dat[audit, c("x", "y"), drop = FALSE])
+  })
 }

@@ -11,34 +11,43 @@ server <- function(input, output, session) {
     uploaded_inaccessible = NULL,
     current_sample_data = NULL
   )
-  
+
   # File upload reactive
   observeEvent(input$raster_files, {
     req(input$raster_files)
-    
+
     # Load and stack rasters
     raster_paths <- input$raster_files$datapath
     names(raster_paths) <- tools::file_path_sans_ext(input$raster_files$name)
-    
+
     tryCatch({
-      values$rasters <- terra::rast(raster_paths)
-      names(values$rasters) <- names(raster_paths)
+      r <- terra::rast(raster_paths)
+      if (is.na(sf::st_crs(terra::crs(r)))) stop("The covariate rasters must declare a CRS.")
+      if (terra::nlyr(r) == length(raster_paths)) names(r) <- names(raster_paths)
+      names(r) <- make.unique(names(r))
+      values$rasters <- r
+      values$kl_results <- values$rf_results <- values$alternative_results <- NULL
+      values$final_design <- values$current_sample_data <- NULL
+      values$uploaded_inaccessible <- NULL
+      selected_difficult_sites(numeric(0))
+      targets <- names(r)[!as.logical(is.factor(r))]
+      shiny::updateSelectInput(session, "rf_target", choices = c("Choose a layer" = "", targets))
       showNotification("Raster files loaded successfully!", type = "message")
     }, error = function(e) {
       showNotification(paste("Error loading rasters:", e$message), type = "error")
     })
   })
-  
+
   # Check if files are uploaded
   output$files_uploaded <- reactive({
     !is.null(values$rasters)
   })
   outputOptions(output, "files_uploaded", suspendWhenHidden = FALSE)
-  
+
   # Raster info table
   output$raster_info <- DT::renderDataTable({
     req(values$rasters)
-    
+
     data.frame(
       Layer = names(values$rasters),
       Rows = nrow(values$rasters),
@@ -47,15 +56,15 @@ server <- function(input, output, session) {
       CRS = as.character(terra::crs(values$rasters))
     )
   }, options = list(pageLength = 10, scrollX = TRUE))
-  
+
   # Raster preview plot
   output$raster_preview <- renderPlot({
     req(values$rasters)
-    
+
     # Create preview of first raster layer
     raster_df <- as.data.frame(values$rasters[[1]], xy = TRUE, na.rm = TRUE)
     names(raster_df)[3] <- "value"
-    
+
     ggplot2::ggplot(raster_df, ggplot2::aes(x = x, y = y, fill = value)) +
       ggplot2::geom_raster() +
       ggplot2::scale_fill_gradientn(colors = terrain.colors(255)) +
@@ -64,151 +73,169 @@ server <- function(input, output, session) {
            x = "X Coordinate", y = "Y Coordinate") +
       ggplot2::theme(aspect.ratio = 1)
   })
-  
+
   # Module 1: KL Optimization
   observeEvent(input$run_module1, {
     req(values$rasters)
-    
+
     shinyWidgets::updateProgressBar(session, "pb_module1", value = 10)
-    
+
     tryCatch({
       shinyWidgets::updateProgressBar(session, "pb_module1", value = 30)
-      
+
       # Extract population data
       population_values <- terra::values(values$rasters, na.rm = TRUE)
       population_data <- as.data.frame(population_values)
-      population_data <- population_data[complete.cases(population_data), ]
-      
+      population_data <- population_data[stats::complete.cases(population_data), , drop = FALSE]
+
       shinyWidgets::updateProgressBar(session, "pb_module1", value = 50)
-      
+
       # Subsample if too large
       if (nrow(population_data) > 100000) {
-        idx <- sample(nrow(population_data), 100000)
+        idx <- withr::with_seed(input$kl_seed, sample.int(nrow(population_data), 100000))
         population_data <- population_data[idx, ]
       }
-      
+
       shinyWidgets::updateProgressBar(session, "pb_module1", value = 70)
-      
+
       # Run optimization
+      values$kl_results <- NULL
       values$kl_results <- optimize_sample_size(
         population_data = population_data,
         min_samples = input$min_samples,
         max_samples = input$max_samples,
         step_size = input$step_size,
         n_replicates = input$n_replicates,
-        probability_threshold = input$prob_threshold
+        probability_threshold = input$prob_threshold,
+        seed = input$kl_seed
       )
-      
+      if (!is.na(values$kl_results$optimal_sample_size)) {
+        shiny::updateNumericInput(session, "rf_samples",
+          value = max(6, values$kl_results$optimal_sample_size))
+      }
+
       shinyWidgets::updateProgressBar(session, "pb_module1", value = 100)
-      showNotification("Module 1 completed successfully!", type = "message")
-      
+      if (values$kl_results$status == "recommended") {
+        showNotification("Sample size comparison complete.", type = "message")
+      } else {
+        showNotification(paste("No recommendation:", values$kl_results$status),
+                         type = "warning")
+      }
+
     }, error = function(e) {
       showNotification(paste("Error in Module 1:", e$message), type = "error")
     })
   })
-  
+
   # Check if Module 1 is complete
   output$module1_complete <- reactive({
     !is.null(values$kl_results)
   })
   outputOptions(output, "module1_complete", suspendWhenHidden = FALSE)
-  
+
   # Optimal samples value box
   output$optimal_samples <- shinydashboard::renderValueBox({
     req(values$kl_results)
     shinydashboard::valueBox(
-      value = values$kl_results$optimal_sample_size,
-      subtitle = "Optimal Sample Size",
+      value = if (is.na(values$kl_results$optimal_sample_size)) "Not reached" else
+        values$kl_results$optimal_sample_size,
+      subtitle = "Recommended Sample Size",
       icon = shiny::icon("bullseye"),
       color = "green"
     )
   })
-  
+
   # KL summary table
   output$kl_summary_table <- DT::renderDataTable({
     req(values$kl_results)
     values$kl_results$summary_results
   }, options = list(pageLength = 10, scrollX = TRUE))
-  
+
   # KL plot
   output$kl_plot <- plotly::renderPlotly({
     req(values$kl_results, values$kl_results$plot_kl)
     plotly::ggplotly(values$kl_results$plot_kl)
   })
-  
-  # CDF plot  
+
+  # CDF plot
   output$cdf_plot <- plotly::renderPlotly({
     req(values$kl_results, values$kl_results$plot_cdf)
     plotly::ggplotly(values$kl_results$plot_cdf)
   })
-  
+
   # Display optimal size in Module 2
   output$optimal_size_display <- renderText({
-    req(values$kl_results)
-    paste("Optimal Size:", values$kl_results$optimal_sample_size, "samples")
+    if (is.null(values$kl_results) || is.na(values$kl_results$optimal_sample_size)) {
+      "Enter a sample size or use a recommendation from Module 1."
+    } else paste("KL recommendation:", values$kl_results$optimal_sample_size, "samples")
   })
-  
+
   # Module 2: RF Optimization
   observeEvent(input$run_module2, {
-    req(values$rasters, values$kl_results)
-    
+    req(values$rasters)
+
     shinyWidgets::updateProgressBar(session, "pb_module2", value = 10)
-    
+
     tryCatch({
       shinyWidgets::updateProgressBar(session, "pb_module2", value = 30)
-      
+
       # Run RF optimization
       values$rf_results <- rf_optimize_sampling(
         covariates = values$rasters,
-        n_samples = values$kl_results$optimal_sample_size,
+        n_samples = input$rf_samples,
         n_iterations = input$rf_iterations,
-        seed = input$rf_seed
+        seed = input$rf_seed,
+        target_variable = input$rf_target
       )
-      
+      values$current_sample_data <- NULL
+      selected_difficult_sites(numeric(0))
+
       shinyWidgets::updateProgressBar(session, "pb_module2", value = 100)
       showNotification("Module 2 completed successfully!", type = "message")
-      
+
     }, error = function(e) {
       showNotification(paste("Error in Module 2:", e$message), type = "error")
     })
   })
-  
+
   # Check if Module 2 is complete
   output$module2_complete <- reactive({
     !is.null(values$rf_results)
   })
   outputOptions(output, "module2_complete", suspendWhenHidden = FALSE)
-  
+
   # RF comparison table
   output$rf_comparison_table <- DT::renderDataTable({
     req(values$rf_results)
-    
+
     data.frame(
       Method = c("Initial cLHS", "RF Optimized"),
-      MSE = c(round(values$rf_results$initial_mse, 4), 
+      Evaluation_MSE = c(round(values$rf_results$initial_mse, 4),
               round(values$rf_results$final_mse, 4)),
-      Improvement = c("0%", paste0(round(values$rf_results$improvement, 2), "%"))
+      MSE_reduction = c("Baseline", if (is.na(values$rf_results$improvement)) "Not defined" else
+        paste0(round(values$rf_results$improvement, 2), "%"))
     )
   }, options = list(pageLength = 5, scrollX = TRUE))
-  
+
   # RF improvement plot
   output$rf_improvement_plot <- plotly::renderPlotly({
     req(values$rf_results)
-    
+
     improvement_data <- data.frame(
       Method = c("Initial cLHS", "RF Optimized"),
       MSE = c(values$rf_results$initial_mse, values$rf_results$final_mse)
     )
-    
+
     p <- ggplot2::ggplot(improvement_data, ggplot2::aes(x = Method, y = MSE, fill = Method)) +
       ggplot2::geom_col() +
       ggplot2::theme_minimal() +
-      ggplot2::labs(title = "MSE Comparison", y = "Mean Squared Error") +
+      ggplot2::labs(title = paste("Held-out raster target:", values$rf_results$target_variable),
+                    y = "Evaluation mean squared error") +
       ggplot2::theme(legend.position = "none")
-    
+
     plotly::ggplotly(p)
   })
-  
+
   # Initialize reactive values for selected difficult sites
   selected_difficult_sites <- reactiveVal(numeric(0))
 
@@ -222,9 +249,9 @@ server <- function(input, output, session) {
     sample_data$Site_Index <- paste("Site", 1:nrow(sample_data))
 
     # Convert coordinates if they're in projected system
-    if (mean(sample_data$x, na.rm = TRUE) > 1000) {
+    if (!is.na(sf::st_crs(terra::crs(values$rasters)))) {
       sample_sf <- sf::st_as_sf(sample_data, coords = c("x", "y"),
-                           crs = sf::st_crs(values$rasters))
+                           crs = sf::st_crs(terra::crs(values$rasters)))
       sample_wgs84 <- sf::st_transform(sample_sf, 4326)
       coords_wgs84 <- sf::st_coordinates(sample_wgs84)
       sample_data$lon <- coords_wgs84[, 1]
@@ -375,72 +402,78 @@ server <- function(input, output, session) {
   # Sample locations table
   output$sample_locations_table <- DT::renderDataTable({
     req(values$rf_results)
-    
+
     sample_data <- values$rf_results$optimized_samples
     sample_data$Point_ID <- 1:nrow(sample_data)
     sample_data[, c("Point_ID", "x", "y", setdiff(names(sample_data), c("Point_ID", "x", "y")))]
   }, options = list(pageLength = 10, scrollX = TRUE))
-  
+
   # CSV upload handling for Module 3
   observeEvent(input$inaccessible_csv, {
     req(input$inaccessible_csv)
-    
+
     tryCatch({
       values$uploaded_inaccessible <- read.csv(input$inaccessible_csv$datapath, stringsAsFactors = FALSE)
-      
+
       required_columns <- c("x", "y")
       if (!all(required_columns %in% names(values$uploaded_inaccessible))) {
         showNotification("CSV must contain columns: x, y", type = "error")
         values$uploaded_inaccessible <- NULL
         return()
       }
-      
+
       if (!is.numeric(values$uploaded_inaccessible$x) || !is.numeric(values$uploaded_inaccessible$y)) {
         showNotification("x and y columns must contain numeric coordinates", type = "error")
         values$uploaded_inaccessible <- NULL
         return()
       }
-      
+
       showNotification(paste("Uploaded", nrow(values$uploaded_inaccessible), "inaccessible sites successfully!"), type = "message")
-      
+
     }, error = function(e) {
       showNotification(paste("Error reading CSV file:", e$message), type = "error")
       values$uploaded_inaccessible <- NULL
     })
   })
-  
+
   # Check if CSV is uploaded
   output$csv_uploaded <- reactive({
     !is.null(values$uploaded_inaccessible)
   })
   outputOptions(output, "csv_uploaded", suspendWhenHidden = FALSE)
-  
+
   # Display uploaded inaccessible sites preview
   output$inaccessible_preview <- DT::renderDataTable({
     req(values$uploaded_inaccessible)
-    
+
     preview_data <- values$uploaded_inaccessible
     preview_data$Site_ID <- 1:nrow(preview_data)
     preview_data[, c("Site_ID", "x", "y")]
   }, options = list(pageLength = 5, scrollX = TRUE, dom = 't'))
-  
+
   # Module 3: Alternative Sites
   observeEvent(input$run_module3, {
     if (is.null(values$rasters)) {
       showNotification("Please upload raster files first", type = "error")
       return()
     }
-    
+
     if (is.null(values$uploaded_inaccessible)) {
       showNotification("Please upload CSV file with inaccessible sites first", type = "error")
       return()
     }
-    
+
     showNotification("Starting alternative site processing...", type = "message", duration = 2)
-    
+
     tryCatch({
-      inaccessible_sites <- values$uploaded_inaccessible[, c("x", "y")]
-      
+      inaccessible_sites <- values$uploaded_inaccessible[, intersect(
+        c("x", "y", "site_id", "Site_ID"), names(values$uploaded_inaccessible)), drop = FALSE]
+      if (!"site_id" %in% names(inaccessible_sites) && "Site_ID" %in% names(inaccessible_sites)) {
+        inaccessible_sites$site_id <- inaccessible_sites$Site_ID
+      }
+      access <- if (is.null(input$access_mask)) NULL else terra::rast(input$access_mask$datapath)
+      values$alternative_results <- values$final_design <- NULL
+
       # Find alternatives
       values$alternative_results <- process_inaccessible_sites(
         inaccessible_sites = inaccessible_sites,
@@ -448,15 +481,17 @@ server <- function(input, output, session) {
         buffer_distance = input$buffer_distance,
         similarity_threshold = input$similarity_threshold,
         method = input$distance_method,
-        select_method = input$selection_method
+        select_method = input$selection_method,
+        accessibility_mask = access,
+        occupied_sites = if (is.null(values$rf_results)) NULL else values$rf_results$optimized_samples
       )
-      
+
       # Create final design with both original and alternative sites
       final_design_data <- data.frame()
 
       # Add original inaccessible sites
       if (!is.null(values$uploaded_inaccessible)) {
-        original_sites <- values$uploaded_inaccessible[, c("x", "y")]
+        original_sites <- values$alternative_results$diagnostics[, c("site_id", "x", "y")]
         original_sites$Type <- "Original (Inaccessible)"
         original_sites$Site_Source <- "Original"
         final_design_data <- rbind(final_design_data, original_sites)
@@ -464,7 +499,7 @@ server <- function(input, output, session) {
 
       # Add alternative sites
       if (nrow(values$alternative_results$alternative_sites) > 0) {
-        alternative_sites <- values$alternative_results$alternative_sites[, c("x", "y")]
+        alternative_sites <- values$alternative_results$alternative_sites[, c("site_id", "x", "y")]
         alternative_sites$Type <- "Alternative"
         alternative_sites$Site_Source <- "Alternative"
         final_design_data <- rbind(final_design_data, alternative_sites)
@@ -475,45 +510,45 @@ server <- function(input, output, session) {
         final_design_data$Point_ID <- 1:nrow(final_design_data)
         values$final_design <- final_design_data
       }
-      
-      showNotification("Module 3 completed successfully!", type = "message")
-      
+
+      showNotification(if (nrow(values$alternative_results$alternative_sites)) {
+        "Candidate replacements found. Confirm access before fieldwork."
+      } else "No qualifying replacement found.", type = "message")
+
     }, error = function(e) {
       showNotification(paste("Error in Module 3:", e$message), type = "error")
     })
   })
-  
+
   # Check if Module 3 is complete
   output$module3_complete <- reactive({
     !is.null(values$alternative_results)
   })
   outputOptions(output, "module3_complete", suspendWhenHidden = FALSE)
-  
+
   # Success rate value box
   output$success_rate <- shinydashboard::renderValueBox({
     req(values$alternative_results)
-    
+
     success_rate <- round(values$alternative_results$success_rate * 100, 1)
-    
+
     shinydashboard::valueBox(
       value = paste0(success_rate, "%"),
-      subtitle = "Success Rate",
+      subtitle = if (values$alternative_results$accessibility_screened)
+        "Candidate rate after mask" else "Candidate rate (access not screened)",
       icon = shiny::icon("check-circle"),
       color = if(success_rate >= 80) "green" else if(success_rate >= 60) "yellow" else "red"
     )
   })
-  
+
   # Alternative summary table
   output$alternative_summary_table <- DT::renderDataTable({
     req(values$alternative_results)
-    
-    if (nrow(values$alternative_results$alternative_sites) > 0) {
-      alt_data <- values$alternative_results$alternative_sites
-      alt_data$Point_ID <- 1:nrow(alt_data)
-      alt_data[, c("Point_ID", "x", "y", "similarity")]
-    } else {
-      data.frame(Message = "No alternative sites found")
-    }
+
+    original <- values$alternative_results$diagnostics
+    alt <- values$alternative_results$alternative_sites[, c("site_id", "x", "y", "distance_m", "similarity")]
+    names(alt)[2:3] <- c("replacement_x", "replacement_y")
+    dplyr::left_join(original, alt, by = "site_id")
   }, options = list(pageLength = 10, scrollX = TRUE))
 
   # Alternative Sites Satellite Map
@@ -547,9 +582,9 @@ server <- function(input, output, session) {
         leaflet::setView(lng = 0, lat = 0, zoom = 2)
     } else {
       # Convert coordinates if they're in projected system
-      if (mean(all_sites$x, na.rm = TRUE) > 1000) {
+      if (!is.na(sf::st_crs(terra::crs(values$rasters)))) {
         sites_sf <- sf::st_as_sf(all_sites, coords = c("x", "y"),
-                               crs = sf::st_crs(values$rasters))
+                               crs = sf::st_crs(terra::crs(values$rasters)))
         sites_wgs84 <- sf::st_transform(sites_sf, 4326)
         coords_wgs84 <- sf::st_coordinates(sites_wgs84)
         all_sites$lon <- coords_wgs84[, 1]
@@ -629,28 +664,30 @@ server <- function(input, output, session) {
     req(values$final_design)
     values$final_design
   }, options = list(pageLength = 10, scrollX = TRUE))
-  
+
   # Summary value boxes
   output$summary_optimal_size <- shinydashboard::renderValueBox({
     req(values$kl_results)
     shinydashboard::valueBox(
-      value = values$kl_results$optimal_sample_size,
-      subtitle = "Optimal Sample Size",
+      value = if (is.na(values$kl_results$optimal_sample_size)) "Not reached" else
+        values$kl_results$optimal_sample_size,
+      subtitle = "Recommended Sample Size",
       icon = shiny::icon("bullseye"),
       color = "blue"
     )
   })
-  
+
   output$summary_rf_improvement <- shinydashboard::renderValueBox({
     req(values$rf_results)
     shinydashboard::valueBox(
-      value = paste0(round(values$rf_results$improvement, 1), "%"),
-      subtitle = "RF Improvement",
+      value = if (is.na(values$rf_results$improvement)) "Not defined" else
+        paste0(round(values$rf_results$improvement, 1), "%"),
+      subtitle = "Held-out raster MSE reduction",
       icon = shiny::icon("arrow-up"),
       color = "green"
     )
   })
-  
+
   output$summary_alternatives_found <- shinydashboard::renderValueBox({
     req(values$alternative_results)
     shinydashboard::valueBox(
@@ -660,22 +697,22 @@ server <- function(input, output, session) {
       color = "orange"
     )
   })
-  
+
   # Final summary plot
   output$final_summary_plot <- renderPlot({
     req(values$final_design, values$rasters)
-    
+
     # Background raster
     raster_df <- as.data.frame(values$rasters[[1]], xy = TRUE, na.rm = TRUE)
     names(raster_df)[3] <- "value"
-    
+
     ggplot2::ggplot() +
       ggplot2::geom_raster(data = raster_df, ggplot2::aes(x = x, y = y, fill = value), alpha = 0.7) +
       ggplot2::geom_point(data = values$final_design, ggplot2::aes(x = x, y = y, color = Type), size = 3) +
       ggplot2::scale_fill_gradientn(colors = terrain.colors(255), name = names(values$rasters)[1]) +
       ggplot2::scale_color_manual(values = c("Original (Inaccessible)" = "red", "Alternative" = "blue")) +
       ggplot2::theme_minimal() +
-      ggplot2::labs(title = "Final Sampling Design",
+      ggplot2::labs(title = "Replacement Review",
            subtitle = paste("Total sites:", nrow(values$final_design)),
            x = "X Coordinate", y = "Y Coordinate") +
       ggplot2::theme(aspect.ratio = 1, legend.position = "bottom")
@@ -831,7 +868,7 @@ server <- function(input, output, session) {
         ggplot2::scale_fill_gradientn(colors = terrain.colors(255), name = names(values$rasters)[1]) +
         ggplot2::scale_color_manual(values = c("Original (Inaccessible)" = "red", "Alternative" = "blue")) +
         ggplot2::theme_minimal() +
-        ggplot2::labs(title = "Final Sampling Design",
+        ggplot2::labs(title = "Replacement Review",
              subtitle = paste("Total sites:", nrow(values$final_design)),
              x = "X Coordinate", y = "Y Coordinate") +
         ggplot2::theme(aspect.ratio = 1, legend.position = "bottom")
@@ -847,7 +884,9 @@ server <- function(input, output, session) {
     },
     content = function(file) {
       # Create temporary directory
-      temp_dir <- tempdir()
+      temp_dir <- tempfile("optilhs-export-")
+      dir.create(temp_dir)
+      on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
 
       # Save all available data
       files_to_zip <- c()
@@ -882,7 +921,7 @@ server <- function(input, output, session) {
 
       # Save final design if available
       if (!is.null(values$final_design)) {
-        final_file <- file.path(temp_dir, "final_sampling_design.csv")
+        final_file <- file.path(temp_dir, "replacement_review.csv")
         write.csv(values$final_design, final_file, row.names = FALSE)
         files_to_zip <- c(files_to_zip, final_file)
       }
@@ -891,12 +930,14 @@ server <- function(input, output, session) {
       if (!is.null(values$alternative_results$alternative_sites)) {
         alt_file <- file.path(temp_dir, "alternative_sites.csv")
         write.csv(values$alternative_results$alternative_sites, alt_file, row.names = FALSE)
-        files_to_zip <- c(files_to_zip, alt_file)
+        diag_file <- file.path(temp_dir, "replacement_diagnostics.csv")
+        write.csv(values$alternative_results$diagnostics, diag_file, row.names = FALSE)
+        files_to_zip <- c(files_to_zip, alt_file, diag_file)
       }
 
       # Create ZIP file
       if (length(files_to_zip) > 0) {
-        zip(file, files_to_zip, flags = "-j")
+        zip::zipr(file, basename(files_to_zip), root = temp_dir)
       }
     }
   )
